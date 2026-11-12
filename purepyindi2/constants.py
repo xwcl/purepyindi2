@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Union
+from typing import Union, Any
 
 __all__ = (
     'ConnectionStatus',
@@ -22,6 +22,18 @@ __all__ = (
 
 class ALL:
     pass
+
+class InvalidValue:
+    '''Malformed INDI element contents will fail validation with a warning
+    but their raw values remain accessible as the ``.raw_value`` attribute
+    of an instance of this class
+    '''
+    raw_value : Any
+    def __init__(self, raw_value):
+        self.raw_value = raw_value
+    def __repr__(self):
+        return f"{self.__class__.__name__}({self.raw_value!r})"
+
 
 CHUNK_MAX_READ_SIZE = 1024
 BLOCK_TIMEOUT_SEC = 1

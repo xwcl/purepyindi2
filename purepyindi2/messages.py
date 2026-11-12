@@ -114,7 +114,8 @@ class ValueMessageBase(MessageBase):
             if self.validate(new_value):
                 self._value = new_value
             else:
-                raise RuntimeError(f"Couldn't interpret {new_value=} as text or validated <{self.tag()}> value (original exception: {e})")
+                warnings.warn(f"Couldn't interpret {new_value!r} as text or a valid <{self.tag()}> value (original exception: {e})")
+                self._value = constants.InvalidValue(new_value)
 
     def __post_init__(self):
         self.value = self._value  # pass it through the validating setter
@@ -160,7 +161,7 @@ class OneNumber(ValueMessageBase):
         except TypeError:
             raise ValueError(f"Unparseable number {repr(value)}")
         return parsed_number
-    
+
     def validate(self, value) -> bool:
         if value < self.min or value > self.max:
             warnings.warn(f"Value requested isn't in the range {self.min} <= value <= {self.max} (bounds reported by device)")
