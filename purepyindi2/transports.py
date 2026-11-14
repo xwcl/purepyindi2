@@ -8,6 +8,7 @@ import socket
 import sys
 import os
 import pwd
+from pathlib import Path
 from os.path import exists
 import stat
 import threading
@@ -326,6 +327,27 @@ def make_fifo_and_open(path, mode):
     fd = os.open(path, os.O_RDWR)
     return os.fdopen(fd, mode)
 
+
+def register_with_resurrector_indiserver(indiserver_ctrl_path: Path, device_fifo_path: Path):
+    # Added to support resurrector operations
+    # Tell indiserver our FIFOs are open and ready, the same way
+    # libMagAOX/app/indiDriver.hpp does by writing "start <path>"
+    # to indiserver.ctrl. Without this, indiserver only retries a
+    # driver whose initial connection failed via its internal
+    # restart-list timer, which can take far longer than its
+    # nominal 10s under normal conditions.
+    try:
+        fd = os.open(indiserver_ctrl_path, os.O_RDWR)
+    except OSError:
+        log.exception(f"Failed to open {indiserver_ctrl_path} for writing, skipping indiserver-resurrector registration")
+        return
+
+    try:
+        os.write(fd, f"start {device_fifo_path}\n".encode())
+    finally:
+        os.close(fd)
+
+
 class IndiFifoConnection(IndiPipeConnection):
     MAGAOX_USER = 'xsup'
 
@@ -339,7 +361,7 @@ class IndiFifoConnection(IndiPipeConnection):
             make_fifo_and_open(self.control_fifo_path, 'w'),
         )
 
-    def __init__(self, *args, name=None, fifos_root="/tmp", indiserver_ctrl_path=None, **kwargs):
+    def __init__(self, *args, name=None, fifos_root="/tmp", indiserver_ctrl_path: Path | None=None, **kwargs):
         if name is None:
             raise RuntimeError("Name must be supplied for FIFO transport")
         self.name = name
@@ -350,30 +372,21 @@ class IndiFifoConnection(IndiPipeConnection):
         self.indiserver_ctrl_path = indiserver_ctrl_path
         input_pipe, output_pipe, self.control_pipe = self._make_and_open_fifos()
         super().__init__(*args, input_pipe=input_pipe, output_pipe=output_pipe, **kwargs)
-        self._register_with_indiserver()
+        self._register_with_resurrector()
 
-    def _register_with_indiserver(self):
-        # Added to support resurrector operations
-        # Tell indiserver our FIFOs are open and ready, the same way
-        # libMagAOX/app/indiDriver.hpp does by writing "start <path>"
-        # to indiserver.ctrl. Without this, indiserver only retries a
-        # driver whose initial connection failed via its internal
-        # restart-list timer, which can take far longer than its
-        # nominal 10s under normal conditions.
-        ctrl_path = self.indiserver_ctrl_path
-        if ctrl_path is None:
-            ctrl_path = os.path.join(self.fifos_root, "indiserver.ctrl")
+    def _register_with_resurrector(self):
+        if self.indiserver_ctrl_path is not None and not self.indiserver_ctrl_path.exists():
+            raise RuntimeError(f"Explicitly configured indiserver ctrl FIFO does not exist: {self.indiserver_ctrl_path}")
+        if self.indiserver_ctrl_path is None:
+            ctrl_path = Path(self.fifos_root) / "indiserver.ctrl"
             if not exists(ctrl_path):
-                log.debug(f"No indiserver ctrl FIFO at {ctrl_path}, skipping registration")
+                log.debug(f"No indiserver ctrl FIFO found at {ctrl_path}, skipping registration")
                 return
-        elif not exists(ctrl_path):
-            raise RuntimeError(f"Configured indiserver ctrl FIFO does not exist: {ctrl_path}")
-        driver_path = os.path.join(self.fifos_root, self.name)
-        fd = os.open(self.indiserver_ctrl_path, os.O_RDWR)
-        try:
-            os.write(fd, f"start {driver_path}\n".encode())
-        finally:
-            os.close(fd)
+        else:
+            ctrl_path = self.indiserver_ctrl_path
+        assert ctrl_path is not None
+        driver_path = Path(self.fifos_root) / self.name
+        register_with_resurrector_indiserver(ctrl_path, driver_path)
 
     def start(self):
         if not self.status is ConnectionStatus.CONNECTED:
