@@ -81,13 +81,26 @@ class Device:
                     log.debug(f"Sending all properties (for device {message.device})")
                     self.send_all_properties()
         elif isinstance(message, typing.get_args(messages.IndiNewMessage)):
-            if message.device == self.name and message.name in self.properties:
-                for cb in self.callbacks[message.name]:
-                    try:
-                        cb(self.properties[message.name], message)
-                        log.debug(f"Fired callback {cb=} with {message=}")
-                    except Exception:
-                        log.exception(f"Caught exception from property {message.name} callback {cb}")
+            if message.device != self.name:
+                log.debug(f"Dropping message intended for device {message.device!r}")
+                return
+            if message.name not in self.properties:
+                log.warning(f"Received message for property {message.name!r} but no such property exists")
+                return
+            for cb in self.callbacks[message.name]:
+                invalid_element = False
+                for elem_key in message:
+                    if elem_key not in self.properties[message.name]:
+                        log.warning(f"INDI command received contains element {elem_key}, property {self.properties[message.name]} has no such element")
+                        invalid_element = True
+                if invalid_element:
+                    log.warning(f"Would have fired callback {cb} but message contains invalid element")
+                    continue
+                try:
+                    cb(self.properties[message.name], message)
+                    log.debug(f"Fired callback {cb=} with {message=}")
+                except Exception:
+                    log.exception(f"Caught exception from property {message.name} callback {cb}")
 
     def setup(self):
         pass
