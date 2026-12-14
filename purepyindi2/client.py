@@ -1,4 +1,8 @@
+import datetime
+import enum
+import json
 import logging
+import math
 import threading
 import time
 import typing
@@ -9,6 +13,40 @@ from . import constants, transports, properties, messages, utils
 log = logging.getLogger(__name__)
 
 __all__ = ['IndiClient']
+
+def _json_default(obj):
+    '''Serialize the non-JSON types that appear in property dataclasses'''
+    if isinstance(obj, enum.Enum):
+        return obj.value
+    if isinstance(obj, datetime.datetime):
+        return obj.isoformat()
+    if isinstance(obj, constants.InvalidValue):
+        return obj.raw_value
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+def _replace_nonfinite(obj):
+    '''Replace NaN and +/-Inf with None so output is valid JSON
+    (matching ``fastsimdjson.dumpb``)'''
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    if isinstance(obj, dict):
+        return {k: _replace_nonfinite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_replace_nonfinite(v) for v in obj]
+    return obj
+
+def _dumps_json_stdlib(obj, **kwargs) -> bytes:
+    kwargs.setdefault('default', _json_default)
+    kwargs.setdefault('separators', (',', ':'))
+    return json.dumps(_replace_nonfinite(obj), **kwargs).encode('utf8')
+
+def _dumps_json(obj, **kwargs) -> bytes:
+    try:
+        import fastsimdjson
+    except ImportError:
+        return _dumps_json_stdlib(obj, **kwargs)
+    kwargs.setdefault('default', _json_default)
+    return fastsimdjson.dumpb(obj, **kwargs)
 
 class RemoteDevice(defaultdict):
     name : str
@@ -94,12 +132,13 @@ class IndiClient:
                 del thisdev[propname]['_role']
         return {'devices': devices}
 
-    def to_json(self, **kwargs):
-        '''Serialize devices and properties with orjson, passing
-        through arguments to `orjson.dumps`. Use `to_serializable()` to
-        get the dict of Python types.'''
-        import orjson
-        return orjson.dumps(self.to_serializable(), **kwargs)
+    def to_json(self, **kwargs) -> bytes:
+        '''Serialize devices and properties to UTF-8 JSON bytes.
+        Uses `fastsimdjson.dumpb` if installed (passing through
+        ``kwargs``), otherwise stdlib `json.dumps`. Non-finite floats
+        become ``null``. Use `to_serializable()` to get the dict
+        of Python types.'''
+        return _dumps_json(self.to_serializable(), **kwargs)
 
     def get_properties(self, *args):
         '''Subscribe to some or all properties available through the

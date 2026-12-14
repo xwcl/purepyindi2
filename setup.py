@@ -13,7 +13,7 @@ with open(path.join(HERE, PROJECT, 'VERSION'), encoding='utf-8') as f:
 extras = {
     'dev': ['pytest'],
     'ipyindi': ['IPython'],
-    'speedup': ['ciso8601'],
+    'speedup': ['ciso8601', 'fastsimdjson; python_version >= "3.10"'],
 }
 all_deps = set()
 for _, deps in extras.items():
