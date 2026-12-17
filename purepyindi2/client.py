@@ -195,17 +195,16 @@ class IndiClient:
 
     @property
     def interested_properties_missing(self):
-        any_missing = False
         for device_name, property_name in self._interested_properties:
-            if device_name is constants.ALL and len(self.devices.names) == 0:
-                any_missing = True
+            if device_name is constants.ALL:
+                if len(self.devices.names) == 0:
+                    return True
+                continue
             if device_name not in self.devices:
-                any_missing = True
-            if property_name is constants.ALL and device_name not in self.devices:
-                any_missing = True
-            if property_name is not constants.ALL and self.devices[device_name].get(property_name) is None:
-                any_missing = True
-        return any_missing
+                return True
+            if property_name is not constants.ALL and property_name not in self.devices[device_name]:
+                return True
+        return False
 
     def wait_to_connect(self, timeout_sec=None, wait_sleep_sec=0.1):
         """Wait for the connection to become ready. (Note that it's still possible
